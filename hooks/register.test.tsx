@@ -169,3 +169,12 @@ test('a change within one millisecond still changes the signature', () => {
   const l = { text: '', v: 0 }
   expect(signature(s, l, false)).not.toBe(signature({ ...s, text: 'b' }, l, false))
 })
+
+test('open / close: the pane in every chat, new chats too', async ($, on) => {
+  const store = new Map<string, unknown>()
+  chat(on, store, { t: 2000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ran = await $.command.run({ command: 'pin-notes', args: 'close' } as never)
+  expect((ran as { text?: string }).text).toContain('閉じた')
+  expect(store.get('pane')).toEqual({ isOpen: false, at: 2000 })
+})

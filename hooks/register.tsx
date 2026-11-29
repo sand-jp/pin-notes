@@ -16,6 +16,8 @@ type Target = 'shared' | 'local'
 const TEXTS = {
   ja: {
     title: 'ピン留めメモ',
+    openedAll: '全チャットでパネルを開いた(新しいチャットも開く)',
+    closedAll: '全チャットでパネルを閉じた(新しいチャットも閉じたまま)',
     shared: '共通',
     local: 'このチャット',
     allowOn: 'AIの編集: 許可',
@@ -30,7 +32,7 @@ const TEXTS = {
     sendModes: { once: '送信: 変更後に1回(推奨)', untilCompact: '送信: 変更後は要約まで毎回', always: '送信: 毎回(高消費)' } as Record<SendMode, string>,
     hint: 'Enter か入力欄の保存で適用。改行は Shift+Enter',
     saved: '保存した',
-    description: 'ピン留めメモのパネルを開閉する(expand / collapse で全チャットのメモ欄を展開 / 折りたたみ)',
+    description: 'ピン留めメモのパネルを開閉する(open / close で全チャットのパネルを開閉、expand / collapse でメモ欄を展開 / 折りたたみ)',
     expanded: '全チャットのメモ欄を展開した',
     collapsed: '全チャットのメモ欄を折りたたんだ',
     opened: 'ピン留めメモを開いた',
@@ -39,6 +41,8 @@ const TEXTS = {
   },
   en: {
     title: 'Pinned notes',
+    openedAll: 'Opened the pane in every chat (new chats open it too)',
+    closedAll: 'Closed the pane in every chat (new chats keep it closed)',
     shared: 'Shared',
     local: 'This chat',
     allowOn: 'Claude may edit',
@@ -53,7 +57,7 @@ const TEXTS = {
     sendModes: { once: 'Send: once after a change (recommended)', untilCompact: 'Send: every message after a change, until a compaction', always: 'Send: every message (costly)' } as Record<SendMode, string>,
     hint: "Enter or the field's Save applies the note. Shift+Enter starts a new line",
     saved: 'Saved',
-    description: 'Open or close the pinned notes (expand / collapse: unfold or fold the notes in every chat)',
+    description: 'Open or close the pinned notes (open / close: the pane in every chat; expand / collapse: the notes in every chat)',
     expanded: 'Unfolded the notes in every chat',
     collapsed: 'Folded the notes in every chat',
     opened: 'Opened the pinned notes',
@@ -286,10 +290,44 @@ async function saveTyped($: EngineInterface, target: Target, text: string): Prom
   await dropTyped($, target)
 }
 
+// --- the pane in every chat: `/pin-notes open|close` sets it for every chat, new ones too ---
+const STORE_PANE = 'pane'
+// when this chat last took the setting (module state: a reload takes it again)
+let paneTakenAt = -1
+
+/** The pane setting every chat was told, if any. */
+async function savedPane($: EngineInterface): Promise<{ isOpen: boolean; at: number } | null> {
+  let v: unknown
+  try {
+    v = await $.store.get(STORE_PANE)
+  } catch {}
+  const p = v as { isOpen?: unknown; at?: unknown } | null | undefined
+  return typeof p?.isOpen === 'boolean' && typeof p.at === 'number' ? { isOpen: p.isOpen, at: p.at } : null
+}
+
+/** Opens or closes this chat's pane when the setting for every chat changed since this chat last looked. */
+async function followPane($: EngineInterface): Promise<void> {
+  const p = await savedPane($)
+  if (!p || p.at <= paneTakenAt) return
+  paneTakenAt = p.at
+  const isOpen = (await $.ui.panes()).some(pane => pane.id === PANE)
+  if (p.isOpen && !isOpen) await $.ui.open({ id: PANE, title: T.title })
+  if (!p.isOpen && isOpen) await $.ui.close({ id: PANE })
+}
+
+async function setPaneEverywhere($: EngineInterface, isOpen: boolean): Promise<string> {
+  try {
+    await $.store.set(STORE_PANE, { isOpen, at: await $.clock.now() })
+  } catch {}
+  paneTakenAt = -1
+  await followPane($)
+  return isOpen ? T.openedAll : T.closedAll
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     setLanguage(await detectLanguage($))
-    await $.command.register({ name: 'pin-notes', description: T.description, argumentHint: '[expand|collapse]' })
+    await $.command.register({ name: 'pin-notes', description: T.description, argumentHint: '[open|close|expand|collapse]' })
     await $.tool.register({
       name: TOOL,
       description:
@@ -315,13 +353,17 @@ export const register: Register = on => {
       await pullPrefs($)
       await pullFold($)
       await pullShared($)
+      await followPane($)
     })
-    if (e.isInteractive) void $.ui.open({ id: PANE, title: T.title })
+    const pane = await savedPane($)
+    if (pane) paneTakenAt = pane.at
+    if (e.isInteractive && (pane ? pane.isOpen : true)) void $.ui.open({ id: PANE, title: T.title })
     return next(e)
   })
 
   on('command.run', { command: 'pin-notes' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
+    if (arg === 'open' || arg === 'close') return { text: await setPaneEverywhere($, arg === 'open') }
     if (arg === 'expand' || arg === 'collapse') {
       await setFoldEverywhere($, arg === 'expand')
       return { text: arg === 'expand' ? T.expanded : T.collapsed }

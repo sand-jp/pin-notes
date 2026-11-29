@@ -35,7 +35,8 @@ The button at the bottom of the pane sets how often the notes go beside a messag
 - Only when allowed can Claude rewrite the note with the `edit_notes` tool; when forbidden, the call is refused
 
 ## Use
-- `/pin-notes`: open or close the pane (it also opens when a chat starts)
+- `/pin-notes`: open or close this chat's pane (it also opens when a chat starts)
+- `/pin-notes open` / `/pin-notes close`: open or close the pane in every open chat; new chats follow it
 - Enter or the field's Save applies a note. Revert, at the right of the heading, goes back to the saved note. Shift+Enter starts a new line
 - The heading buttons fold the notes away
 - `/pin-notes expand` / `/pin-notes collapse`: unfold or fold the notes in every open chat at once; new chats follow it
