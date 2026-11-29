@@ -38,6 +38,7 @@ The button at the bottom of the pane sets how often the notes go beside a messag
 - `/pin-notes`: open or close the pane (it also opens when a chat starts)
 - Enter or the field's Save applies a note. Revert, at the right of the heading, goes back to the saved note. Shift+Enter starts a new line
 - The heading buttons fold the notes away
+- `/pin-notes expand` / `/pin-notes collapse`: unfold or fold the notes in every open chat at once; new chats follow it
 
 ## Install
 In Claude Code in a terminal:

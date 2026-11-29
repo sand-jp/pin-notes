@@ -30,7 +30,9 @@ const TEXTS = {
     sendModes: { once: '送信: 変更後に1回(推奨)', untilCompact: '送信: 変更後は要約まで毎回', always: '送信: 毎回(高消費)' } as Record<SendMode, string>,
     hint: 'Enter か入力欄の保存で適用。改行は Shift+Enter',
     saved: '保存した',
-    description: 'ピン留めメモのパネルを開閉する',
+    description: 'ピン留めメモのパネルを開閉する(expand / collapse で全チャットのメモ欄を展開 / 折りたたみ)',
+    expanded: '全チャットのメモ欄を展開した',
+    collapsed: '全チャットのメモ欄を折りたたんだ',
     opened: 'ピン留めメモを開いた',
     closed: 'ピン留めメモを閉じた',
     notOpened: (why: string) => `開けなかった: ${why}`,
@@ -51,7 +53,9 @@ const TEXTS = {
     sendModes: { once: 'Send: once after a change (recommended)', untilCompact: 'Send: every message after a change, until a compaction', always: 'Send: every message (costly)' } as Record<SendMode, string>,
     hint: "Enter or the field's Save applies the note. Shift+Enter starts a new line",
     saved: 'Saved',
-    description: 'Open or close the pinned notes',
+    description: 'Open or close the pinned notes (expand / collapse: unfold or fold the notes in every chat)',
+    expanded: 'Unfolded the notes in every chat',
+    collapsed: 'Folded the notes in every chat',
     opened: 'Opened the pinned notes',
     closed: 'Closed the pinned notes',
     notOpened: (why: string) => `Could not open: ${why}`,
@@ -160,7 +164,40 @@ async function pushShared($: EngineInterface, note: SharedNote): Promise<void> {
 
 /** What Claude has seen, as one string: a change to either note or permission changes it. */
 export function signature(s: SharedNote, l: Note, allowL: boolean): string {
-  return `${s.v}|${s.allowAi ? 1 : 0}|${l.v}|${allowL ? 1 : 0}`
+  // the texts' hashes too: two saves in one millisecond keep the same `v`
+  return `${s.v}:${hash(s.text)}|${s.allowAi ? 1 : 0}|${l.v}:${hash(l.text)}|${allowL ? 1 : 0}`
+}
+
+/** A short hash of a text (FNV-1a, 32 bits), to tell two texts apart. */
+export function hash(text: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+  return (h >>> 0).toString(36)
+}
+
+const STORE_FOLD = 'fold'
+// when this chat last took the folding every chat was told (module state: a reload takes it again)
+let foldTakenAt = -1
+
+/** The folding a `/pin-notes expand|collapse` set for every chat, taken once per change. */
+async function pullFold($: EngineInterface): Promise<void> {
+  let v: unknown
+  try {
+    v = await $.store.get(STORE_FOLD)
+  } catch {}
+  const f = v as { isOpen?: unknown; at?: unknown } | null
+  if (typeof f?.isOpen !== 'boolean' || typeof f.at !== 'number' || f.at <= foldTakenAt) return
+  foldTakenAt = f.at
+  const isOpen = f.isOpen
+  await update($, open, () => ({ shared: isOpen, local: isOpen }))
+}
+
+async function setFoldEverywhere($: EngineInterface, isOpen: boolean): Promise<void> {
+  try {
+    await $.store.set(STORE_FOLD, { isOpen, at: await $.clock.now() })
+  } catch {}
+  await pullFold($)
+  await update($, open, () => ({ shared: isOpen, local: isOpen }))
 }
 
 async function currentSignature($: EngineInterface): Promise<string> {
@@ -252,7 +289,7 @@ async function saveTyped($: EngineInterface, target: Target, text: string): Prom
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     setLanguage(await detectLanguage($))
-    await $.command.register({ name: 'pin-notes', description: T.description })
+    await $.command.register({ name: 'pin-notes', description: T.description, argumentHint: '[expand|collapse]' })
     await $.tool.register({
       name: TOOL,
       description:
@@ -273,15 +310,22 @@ export const register: Register = on => {
     await update($, dirty, () => ({ shared: false, local: false }))
     // another chat may change the shared note: the pane follows it
     await pullPrefs($)
+    await pullFold($)
     $.clock.every(20_000, async () => {
       await pullPrefs($)
+      await pullFold($)
       await pullShared($)
     })
     if (e.isInteractive) void $.ui.open({ id: PANE, title: T.title })
     return next(e)
   })
 
-  on('command.run', { command: 'pin-notes' }, async $ => {
+  on('command.run', { command: 'pin-notes' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase()
+    if (arg === 'expand' || arg === 'collapse') {
+      await setFoldEverywhere($, arg === 'expand')
+      return { text: arg === 'expand' ? T.expanded : T.collapsed }
+    }
     if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
       await $.ui.close({ id: PANE })
       return { text: T.closed }

@@ -45,7 +45,7 @@ test('the section and the update block', () => {
   const block = updateText({ text: 'a', v: 1, allowAi: true }, { text: '', v: 0 }, false)
   expect(block).toContain('mcp__pin-notes__edit_notes')
   expect(block).toContain('## This chat (you may not edit it)\n(empty)')
-  expect(signature({ text: '', v: 1, allowAi: false }, { text: '', v: 2 }, true)).toBe('1|0|2|1')
+  expect(signature({ text: '', v: 1, allowAi: false }, { text: '', v: 2 }, true)).toMatch(/^1:\w+\|0\|2:\w+\|1$/)
   expect(clip('x'.repeat(MAX_CHARS + 5)).length).toBe(MAX_CHARS)
 })
 
@@ -150,4 +150,22 @@ test('the send setting: a button that cycles, kept for every chat', async ($, on
   expect((await $.prompt.submit(submit('a'))).context?.[0]).toContain('<pin-notes>')
   expect((await $.prompt.submit(submit('b'))).context?.[0]).toContain('<pin-notes>')
   await ui.unmount()
+})
+
+test('expand / collapse: every chat follows, new chats too', async ($, on) => {
+  const store = new Map<string, unknown>()
+  chat(on, store, { t: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ran = await $.command.run({ command: 'pin-notes', args: 'collapse' } as never)
+  expect((ran as { text?: string }).text).toContain('折りたたんだ')
+  expect(store.get('fold')).toEqual({ isOpen: false, at: 1000 })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: 'note-shared' })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('a change within one millisecond still changes the signature', () => {
+  const s = { text: 'a', v: 5, allowAi: false }
+  const l = { text: '', v: 0 }
+  expect(signature(s, l, false)).not.toBe(signature({ ...s, text: 'b' }, l, false))
 })

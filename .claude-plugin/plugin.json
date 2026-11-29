@@ -1,6 +1,6 @@
 {
   "name": "pin-notes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Notes pinned for Claude: one shared by every chat and one for this chat, delivered once after each change",
   "author": { "name": "Sand" },
   "license": "MIT",
